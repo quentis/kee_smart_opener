@@ -15,7 +15,7 @@ pub enum Error<SpiError> {
     TxFifoUnderflow,
 
     /// A packet was received but the hardware CRC check failed.
-    /// Only returned when `crc_enable` is set in [`RadioConfig`].
+    /// Only returned when `crc_enable` is set in [`PacketConfig`](crate::config::PacketConfig).
     CrcError,
 
     /// The provided payload exceeds the maximum packet length.

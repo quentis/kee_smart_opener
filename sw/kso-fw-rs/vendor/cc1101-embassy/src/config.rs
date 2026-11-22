@@ -1,20 +1,37 @@
-//! High-level radio configuration for the CC1101.
+//! Radio configuration for the CC1101.
 //!
-//! Rather than exposing raw register values, [`RadioConfig`] provides a
-//! builder that accepts human-readable parameters (frequency in Hz, baud rate
-//! in bps, etc.) and computes the correct register values at build time.
+//! The configuration is split in two:
+//!
+//! - [`RadioConfig`] holds the RF settings shared by every operating mode:
+//!   frequency, data rate, modulation, deviation, channel and TX power.
+//! - [`PacketConfig`] holds the packet-engine settings, which apply only in
+//!   packet mode: sync word, packet length, CRC and status bytes.
+//!
+//! Both are built with builder methods and human-readable units (Hz, bps, dBm).
+//! The register values are computed from them. Pass them to the conversion that
+//! starts a mode, such as [`Cc1101::into_packet_mode`](crate::Cc1101::into_packet_mode).
 //!
 //! # Example
-//! ```rust
-//! use cc1101_embassy::{Modulation, PacketLength, RadioConfig};
 //!
-//! let config = RadioConfig::new()
+//! ```rust
+//! use cc1101_embassy::config::PacketConfig;
+//! use cc1101_embassy::{Modulation, PacketLength, RadioConfig, SyncMode};
+//!
+//! let radio = RadioConfig::new()
 //!     .frequency_hz(433_920_000)
 //!     .baud_rate(38_400)
-//!     .modulation(Modulation::Gfsk)
+//!     .modulation(Modulation::Gfsk);
+//!
+//! let packet = PacketConfig::new()
+//!     .sync_mode(SyncMode::Match16of16)
 //!     .sync_word(0xD391)
 //!     .packet_length(PacketLength::Variable(61));
+//!
+//! assert_eq!(radio.baud_rate, 38_400);
+//! assert_eq!(packet.sync_word, 0xD391);
 //! ```
+
+use crate::regs;
 
 // ---- Modulation format ------------------------------------------------------
 
@@ -40,7 +57,7 @@ pub enum Modulation {
 }
 
 impl Modulation {
-    /// Returns the MDMCFG2 MOD_FORMAT bits [4:2]
+    /// Returns the 3-bit MOD_FORMAT value. In MDMCFG2 it occupies bits [6:4].
     pub(crate) fn mdmcfg2_bits(self) -> u8 {
         match self {
             Modulation::Fsk2 => 0b000,
@@ -92,6 +109,9 @@ impl SyncMode {
     }
 }
 
+// ---- Packet format ----------------------------------------------------------
+
+
 // ---- Packet length ----------------------------------------------------------
 
 /// Fixed or variable length packet mode.
@@ -121,8 +141,8 @@ impl PacketLength {
 ///
 /// Values taken from CC1101 datasheet Table 39 (433 MHz PA table).
 /// For UK/EU ISM band use, 10 mW (10 dBm) is the maximum permitted for
-/// unlicensed use. As M8LWA you may use higher powers on amateur allocations,
-/// but set `Dbm10` or below for 433.920 MHz ISM operation.
+/// unlicensed use. Higher powers need an amateur licence and a suitable
+/// allocation. For 433.920 MHz ISM operation, use `Dbm10` or below.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum TxPower {
@@ -163,11 +183,13 @@ impl TxPower {
 
 // ---- RadioConfig ------------------------------------------------------------
 
-/// Complete radio configuration. Build with [`RadioConfig::new()`] and the
-/// builder methods, then pass to [`Cc1101::configure()`].
+/// RF configuration shared by every operating mode.
 ///
-/// All fields have sensible defaults for 433 MHz GFSK operation at 38.4 kbps —
-/// a common, well-tested starting point.
+/// Build with [`RadioConfig::new`] and the builder methods, then pass it to a
+/// mode's conversion, such as [`Cc1101::into_packet_mode`](crate::Cc1101::into_packet_mode).
+/// The packet-engine settings are in [`PacketConfig`].
+///
+/// The defaults are for 433 MHz GFSK at 38.4 kbps, a common starting point.
 #[derive(Clone, Debug)]
 pub struct RadioConfig {
     /// Carrier frequency in Hz (default: 433.920 MHz — EU ISM centre)
@@ -176,16 +198,6 @@ pub struct RadioConfig {
     pub baud_rate: u32,
     /// Modulation format (default: GFSK)
     pub modulation: Modulation,
-    /// Sync word matching mode (default: 16/16 bits)
-    pub sync_mode: SyncMode,
-    /// 16-bit sync word (default: 0xD391 — CC1101 default)
-    pub sync_word: u16,
-    /// Packet length mode (default: Variable, max 61 bytes)
-    pub packet_length: PacketLength,
-    /// Whether to append RSSI and LQI status bytes after each packet
-    pub append_status: bool,
-    /// Whether to enable hardware CRC generation and checking
-    pub crc_enable: bool,
     /// TX output power (default: 0 dBm — safe for bench testing)
     pub tx_power: TxPower,
     /// Channel bandwidth in kHz (default: 203 kHz — suits 38.4 kbps GFSK)
@@ -202,11 +214,6 @@ impl Default for RadioConfig {
             frequency_hz:         433_920_000,
             baud_rate:            38_400,
             modulation:           Modulation::Gfsk,
-            sync_mode:            SyncMode::Match16of16,
-            sync_word:            0xD391,
-            packet_length:        PacketLength::Variable(PacketLength::MAX_VARIABLE),
-            append_status:        true,
-            crc_enable:           true,
             tx_power:             TxPower::Dbm0,
             channel_bandwidth_khz: 203,
             channel:              0,
@@ -242,45 +249,6 @@ impl RadioConfig {
     /// Set modulation format.
     pub fn modulation(mut self, m: Modulation) -> Self {
         self.modulation = m;
-        self
-    }
-
-    /// Set sync word detection mode.
-    pub fn sync_mode(mut self, mode: SyncMode) -> Self {
-        self.sync_mode = mode;
-        self
-    }
-
-    /// Set the 16-bit sync word.
-    ///
-    /// Both transmitter and receiver must use the same value. Avoid all-zero
-    /// or all-one patterns; the default 0xD391 is a good choice.
-    pub fn sync_word(mut self, word: u16) -> Self {
-        self.sync_word = word;
-        self
-    }
-
-    /// Set packet length mode.
-    pub fn packet_length(mut self, len: PacketLength) -> Self {
-        self.packet_length = len;
-        self
-    }
-
-    /// Enable or disable hardware CRC.
-    ///
-    /// Enabled by default. Disable only if you need to receive packets from
-    /// devices that don't use CRC (e.g. some OOK remotes).
-    pub fn crc_enable(mut self, enable: bool) -> Self {
-        self.crc_enable = enable;
-        self
-    }
-
-    /// Enable or disable appending RSSI/LQI status bytes to received packets.
-    ///
-    /// When enabled, the driver will strip these bytes from the payload before
-    /// returning to the caller, and expose them via [`ReceivedPacket`].
-    pub fn append_status(mut self, enable: bool) -> Self {
-        self.append_status = enable;
         self
     }
 
@@ -423,15 +391,96 @@ impl RadioConfig {
 
         (best_e << 4) | best_m
     }
+}
 
-    /// Compute MDMCFG2 register: modulation format and sync mode.
-    pub(crate) fn mdmcfg2(&self) -> u8 {
-        let mod_bits  = self.modulation.mdmcfg2_bits() << 4;
-        let sync_bits = self.sync_mode.mdmcfg2_bits();
-        // Bit 3: manchester encoding disabled (0)
-        // Bit 7: DC blocking filter enabled (1) — leave on for all practical use
-        0x80 | mod_bits | sync_bits
+/// Packet-engine configuration, used only in packet mode.
+///
+/// Build with [`PacketConfig::new`] and the builder methods, or use
+/// [`PacketConfig::default`]. The defaults match the crate's 433 MHz GFSK setup:
+/// a 16-of-16 sync word match on `0xD391`, variable length up to 61 bytes, CRC
+/// enabled, and status bytes appended.
+///
+/// Pass it to [`Cc1101::into_packet_mode`](crate::Cc1101::into_packet_mode).
+#[derive(Clone, Debug)]
+pub struct PacketConfig {
+    /// Sync word matching mode (default: 16/16 bits)
+    pub sync_mode: SyncMode,
+    /// 16-bit sync word (default: 0xD391 — CC1101 default)
+    pub sync_word: u16,
+    /// Packet length mode (default: Variable, max 61 bytes)
+    pub packet_length: PacketLength,
+    /// Whether to append RSSI and LQI status bytes after each packet
+    pub append_status: bool,
+    /// Whether to enable hardware CRC generation and checking
+    pub crc_enable: bool,
+}
+
+impl Default for PacketConfig {
+    fn default() -> Self {
+        Self {
+            sync_mode:            SyncMode::Match16of16,
+            sync_word:            0xD391,
+            packet_length:        PacketLength::Variable(PacketLength::MAX_VARIABLE),
+            append_status:        true,
+            crc_enable:           true,
+        }
     }
+}
+
+
+impl PacketConfig {
+    /// Create a new config with sensible defaults for 433 MHz GFSK operation.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set sync word detection mode.
+    pub fn sync_mode(mut self, mode: SyncMode) -> Self {
+        self.sync_mode = mode;
+        self
+    }
+
+    /// Set the 16-bit sync word.
+    ///
+    /// Both transmitter and receiver must use the same value. Avoid all-zero
+    /// or all-one patterns; the default 0xD391 is a good choice.
+    pub fn sync_word(mut self, word: u16) -> Self {
+        self.sync_word = word;
+        self
+    }
+
+    /// Set packet length mode.
+    pub fn packet_length(mut self, len: PacketLength) -> Self {
+        self.packet_length = len;
+        self
+    }
+
+    /// Enable or disable hardware CRC.
+    ///
+    /// Enabled by default. Disable only if you need to receive packets from
+    /// devices that don't use CRC (e.g. some OOK remotes).
+    pub fn crc_enable(mut self, enable: bool) -> Self {
+        self.crc_enable = enable;
+        self
+    }
+
+    /// Enable or disable appending RSSI/LQI status bytes to received packets.
+    ///
+    /// When enabled, the driver will strip these bytes from the payload before
+    /// returning to the caller, and expose them via [`ReceivedPacket`](crate::ReceivedPacket).
+    pub fn append_status(mut self, enable: bool) -> Self {
+        self.append_status = enable;
+        self
+    }
+}
+
+/// Compute the MDMCFG2 register value from the modulation format and sync mode.
+pub(crate) fn mdmcfg2(modulation: Modulation, sync_mode: SyncMode) -> u8 {
+    let mod_bits = modulation.mdmcfg2_bits() << regs::MDMCFG2_MOD_FORMAT_SHIFT;
+    let sync_bits = sync_mode.mdmcfg2_bits() << regs::MDMCFG2_SYNC_MODE_SHIFT;
+    // Bit 7 (DEM_DCFILT_OFF) = 0: digital DC blocking filter enabled, for better sensitivity.
+    // Bit 3 (MANCHESTER_EN) = 0: Manchester encoding disabled.
+    mod_bits | sync_bits
 }
 
 #[cfg(test)]
@@ -477,20 +526,14 @@ mod tests {
 
     #[test]
     fn mdmcfg2_gfsk_16of16() {
-        let cfg = RadioConfig::new()
-            .modulation(Modulation::Gfsk)
-            .sync_mode(SyncMode::Match16of16);
-        // Bit 7: DC block on, bits [6:4]: GFSK = 001, bits [2:0]: 16/16 = 010
-        assert_eq!(cfg.mdmcfg2(), 0b1001_0010);
+        // Bit 7: DC filter enabled (0), bits [6:4]: GFSK = 001, bits [2:0]: 16/16 = 010
+        assert_eq!(mdmcfg2(Modulation::Gfsk, SyncMode::Match16of16), 0b0001_0010);
     }
 
     #[test]
     fn mdmcfg2_ook_no_sync() {
-        let cfg = RadioConfig::new()
-            .modulation(Modulation::Ook)
-            .sync_mode(SyncMode::None);
-        // Bit 7: DC block on, bits [6:4]: OOK = 011, bits [2:0]: none = 000
-        assert_eq!(cfg.mdmcfg2(), 0b1011_0000);
+        // Bit 7: DC filter enabled (0), bits [6:4]: OOK = 011, bits [2:0]: none = 000
+        assert_eq!(mdmcfg2(Modulation::Ook, SyncMode::None), 0b0011_0000);
     }
 
     #[test]

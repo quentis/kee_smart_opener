@@ -1,16 +1,14 @@
 //! CC1101 register addresses, strobe commands, and status bits.
 //!
-//! All values taken directly from the CC1101 datasheet (SWRS061I), Table 43-45.
+//! All values are taken from the CC1101 datasheet (SWRS061I), Tables 43–45.
 //! Registers are split into three groups:
 //!   - Configuration registers (0x00–0x2E): read/write, persist across resets
-//!   - Status registers (0x30–0x3D): read-only, prefixed with STATUS_
+//!   - Status registers (0x30–0x3D): read-only, prefixed with `STATUS_`
 //!   - Strobe commands (0x30–0x3D when written): write-only one-shot commands
 //!
-//! Not every constant is used by the driver today — the full register map is
-//! provided here as a reference for future features and user extension.
+//! Not every constant is used by the driver today. The full register map is kept
+//! here as a reference for future features.
 #![allow(dead_code)]
-//!   - Status registers (0x30–0x3D): read-only, prefixed with STATUS_
-//!   - Strobe commands (0x30–0x3D when written): write-only one-shot commands
 
 // ---- Configuration registers ------------------------------------------------
 
@@ -232,7 +230,7 @@ pub const STATUS_STATE_MASK: u8  = 0x70;
 /// Mask for the FIFO bytes available field in the status byte
 pub const STATUS_FIFO_BYTES: u8  = 0x0F;
 
-// ---- GDO signal values (IOCFG0/1/2) ----------------------------------------
+// ---- GDO signal values (IOCFG0/1/2) -----------------------------------------
 
 /// GDO asserts when RX FIFO at or above threshold, de-asserts when drained
 pub const GDO_RX_FIFO_THRESHOLD: u8   = 0x00;
@@ -246,7 +244,34 @@ pub const GDO_CARRIER_SENSE: u8       = 0x0E;
 pub const GDO_CRC_OK: u8              = 0x07;
 /// GDO driven low when chip is in TX state — convenient for TX-done detection
 pub const GDO_CLK_XOSC_DIV192: u8    = 0x3F;
-/// Hardwired high — useful for testing a GDO pin connection
+/// High impedance (3-state): the chip does not drive the pin
 pub const GDO_HI_Z: u8               = 0x2E;
 /// Sync word sent/received: asserts at start, de-asserts at end of packet
 pub const GDO_SYNC_WORD: u8          = 0x06;
+/// Serial data output: received data in asynchronous serial mode
+pub const GDO_SERIAL_DATA: u8        = 0x0D;
+
+// ---- PKTCTRL0 register constants --------------------------------------------
+
+pub const PKTCTRL0_PKT_FORMAT_MASK: u8 = 0x30;
+pub const PKTCTRL0_PKT_FORMAT_SHIFT: u8 = 4;
+/// PKT_FORMAT value: asynchronous serial mode (raw bit stream on GDO0, no clock)
+pub const PKTCTRL0_PKT_FORMAT_ASYNC_SERIAL: u8 = 0b11;
+/// PKTCTRL0 bit 2: CRC_EN.
+pub const PKTCTRL0_CRC_EN: u8 = 0x04;
+/// PKTCTRL0 bits [1:0]: LENGTH_CONFIG values.
+pub const PKTCTRL0_LENGTH_CONFIG_FIXED: u8 = 0b00;
+pub const PKTCTRL0_LENGTH_CONFIG_VARIABLE: u8 = 0b01;
+
+// ---- MDMCFG2 register constants ---------------------------------------------
+
+/// MDMCFG2 bit 7: DEM_DCFILT_OFF. 0 enables the digital DC blocking filter.
+pub const MDMCFG2_DEM_DCFILT_OFF: u8 = 0x80;
+/// MDMCFG2 bits [6:4]: MOD_FORMAT. Mask the register, then shift right to get the value.
+pub const MDMCFG2_MOD_FORMAT_MASK: u8 = 0x70;
+pub const MDMCFG2_MOD_FORMAT_SHIFT: u8 = 4;
+/// MDMCFG2 bit 3: MANCHESTER_EN.
+pub const MDMCFG2_MANCHESTER_EN: u8 = 0x08;
+/// MDMCFG2 bits [2:0]: SYNC_MODE. Mask the register, then shift right to get the value.
+pub const MDMCFG2_SYNC_MODE_MASK: u8 = 0x07;
+pub const MDMCFG2_SYNC_MODE_SHIFT: u8 = 0;

@@ -1,58 +1,109 @@
-//! Core CC1101 driver implementation.
+//! The shared CC1101 core: chip reset and identity check, SPI access, and the RF
+//! register setup common to every operating mode. The packet and asynchronous
+//! serial modes are built on top of it, in the `packet` and `serial` submodules.
 
-use embedded_hal_async::digital::Wait;
+pub mod packet;
+pub mod serial;
+
 use embedded_hal_async::spi::{Operation, SpiDevice};
 
-use crate::config::{Modulation, PacketLength, RadioConfig};
+use crate::config::{self, Modulation, RadioConfig, SyncMode};
 use crate::error::Error;
 use crate::regs;
 
-// ---- Public types -----------------------------------------------------------
-
-/// A received packet, returned by [`Cc1101::receive`].
-#[derive(Debug)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct ReceivedPacket {
-    /// Number of payload bytes written into the caller's buffer.
-    pub len: usize,
-    /// Received signal strength in dBm.
-    /// Only valid when `append_status` is enabled in [`RadioConfig`].
-    pub rssi_dbm: i16,
-    /// Link quality indicator (0–127; higher is better).
-    /// Only valid when `append_status` is enabled in [`RadioConfig`].
-    pub lqi: u8,
-    /// Whether the hardware CRC was OK.
-    /// Always `true` when `crc_enable` is set — packets failing CRC are dropped.
-    pub crc_ok: bool,
-}
-
 // ---- Driver struct ----------------------------------------------------------
 
-/// Async CC1101 driver.
+/// Control of the external RF front end (power amplifier and LNA) between the
+/// CC1101 and the antenna.
 ///
-/// `SPI` must implement [`SpiDevice`] (i.e. it manages CS itself).
-/// `GDO0` and `GDO2` must implement [`Wait`] (Embassy GPIO inputs do).
+/// The CC1101 does not drive these signals itself. The driver calls these
+/// methods at the matching state transitions, so the front end is enabled before
+/// the chip transmits or receives, and disabled only after the chip is back in IDLE.
 ///
-/// Construct with [`Cc1101::new`], then call [`Cc1101::configure`] before use.
-pub struct Cc1101<SPI, GDO0, GDO2> {
-    spi:    SPI,
-    gdo0:   GDO0,
-    /// Reserved for future use: RX FIFO threshold interrupt and sync-word detection.
-    /// GDO2 is configured as RX FIFO threshold in [`Cc1101::configure`] but is not
-    /// yet awaited directly — polling RXBYTES is used instead for simplicity.
-    #[allow(dead_code)]
-    gdo2:   GDO2,
-    config: Option<RadioConfig>,
+/// Implementations are board-specific. Boards without an external PA can use
+/// [`NoExternalFrontEnd`].
+///
+/// # Call order
+///
+/// - Transmit: [`tx_on`](ExternalFrontEnd::tx_on), then the driver strobes TX, sends the
+///   data, returns to IDLE, then calls [`all_off`](ExternalFrontEnd::all_off).
+/// - Receive: [`rx_on`](ExternalFrontEnd::rx_on), then the driver strobes RX. The driver
+///   calls [`all_off`](ExternalFrontEnd::all_off) after returning to IDLE.
+///
+/// # Contract
+///
+/// - `tx_on` and `rx_on` must return only when the path is ready to use. Include
+///   any settle time the module needs, because the driver starts the radio as
+///   soon as the future completes.
+/// - `all_off` must be safe to call in any state, more than once, and while
+///   handling an error. It must leave the PA and LNA disabled.
+/// - The methods return no error. They assume the GPIO writes succeed. If an
+///   implementation can fail, handle the failure inside it.
+#[allow(async_fn_in_trait)]
+pub trait ExternalFrontEnd {
+    /// Enable the transmit path of the front end.
+    ///
+    /// Returns once the PA is ready for the chip to transmit, including any
+    /// settle time the module requires.
+    async fn tx_on(&mut self);
+
+    /// Enable the receive path of the front end.
+    ///
+    /// Returns once the LNA is ready for the chip to receive, including any
+    /// settle time the module requires.
+    async fn rx_on(&mut self);
+
+    /// Disable the PA and LNA.
+    ///
+    /// Called after the chip has returned to IDLE, and when the mode holding the driver is dropped.
+    /// Must be safe to call in any state and more than once.
+    ///
+    /// Synchronous, so that `Drop` can call it.
+    fn all_off(&mut self);
 }
 
-impl<SPI, GDO0, GDO2> Cc1101<SPI, GDO0, GDO2>
-where
-    SPI:  SpiDevice,
-    GDO0: Wait,
-    GDO2: Wait,
-{
-    // ---- Construction -------------------------------------------------------
+/// An [`ExternalFrontEnd`] for boards without an external PA or LNA.
+///
+/// All three methods do nothing, so the driver behaves as if no front end is
+/// present. The calls compile to nothing, so there's no runtime cost.
+///
+/// Use it for boards with no external PA, and in tests where the front end
+/// isn't part of what's being checked. Don't use it on a board that has a PA:
+/// the PA stays off, so transmission produces no output and no error.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoExternalFrontEnd;
 
+impl ExternalFrontEnd for NoExternalFrontEnd {
+    /// Does nothing.
+    async fn tx_on(&mut self) {}
+
+    /// Does nothing.
+    async fn rx_on(&mut self) {}
+
+    /// Does nothing.
+    fn all_off(&mut self) {}
+}
+
+/// The shared CC1101 driver core.
+///
+/// `SPI` must implement [`SpiDevice`]; it manages chip select itself. `FE` is
+/// the board's [`ExternalFrontEnd`], or [`NoExternalFrontEnd`] when the board has
+/// no external PA or LNA.
+///
+/// The core holds only what every mode needs. Call [`Cc1101::new`] to reset the
+/// chip and check its identity, then convert it into an operating mode with
+/// [`Cc1101::into_packet_mode`] or [`Cc1101::into_async_serial_mode`]. Each mode
+/// applies its own register setup.
+pub struct Cc1101<SPI, FE> {
+    spi: SPI,
+    external_front_end: FE,
+}
+
+impl<SPI, FE> Cc1101<SPI, FE>
+where
+    SPI: SpiDevice,
+    FE: ExternalFrontEnd,
+{
     /// Create a new CC1101 driver, reset the chip, and verify its identity.
     ///
     /// # Errors
@@ -60,10 +111,9 @@ where
     /// doesn't match a CC1101, indicating a wiring problem.
     pub async fn new(
         spi:  SPI,
-        gdo0: GDO0,
-        gdo2: GDO2,
+        external_front_end: FE,
     ) -> Result<Self, Error<SPI::Error>> {
-        let mut dev = Self { spi, gdo0, gdo2, config: None };
+        let mut dev = Self { spi, external_front_end };
 
         dev.reset().await?;
 
@@ -81,10 +131,13 @@ where
 
     // ---- Configuration ------------------------------------------------------
 
-    /// Apply a [`RadioConfig`] to the hardware.
+    /// Write the RF registers shared by every mode: frequency, data rate,
+    /// deviation, channel, TX power, and the datasheet's recommended values.
     ///
-    /// Can be called multiple times to reconfigure without re-creating the driver.
-    pub async fn configure(&mut self, config: &RadioConfig) -> Result<(), Error<SPI::Error>> {
+    /// Also writes the modulation bits of `MDMCFG2` with sync detection off. A
+    /// mode that needs sync detection sets its `SYNC_MODE` bits afterwards. The
+    /// chip is left in IDLE.
+    async fn write_rf_registers(&mut self, config: &RadioConfig) -> Result<(), Error<SPI::Error>> {
         // Strobe IDLE first — most registers can only be written in IDLE state
         self.strobe(regs::SIDLE).await?;
 
@@ -100,23 +153,11 @@ where
         self.write_reg(regs::MDMCFG3, mdmcfg3).await?;
 
         // Modulation and sync mode
-        self.write_reg(regs::MDMCFG2, config.mdmcfg2()).await?;
-
-        // Sync word
-        self.write_reg(regs::SYNC1, (config.sync_word >> 8) as u8).await?;
-        self.write_reg(regs::SYNC0, (config.sync_word & 0xFF) as u8).await?;
+        // Sync detection is off here. A mode that needs it sets SYNC_MODE afterwards.
+        self.write_reg(regs::MDMCFG2, config::mdmcfg2(config.modulation, SyncMode::None)).await?;
 
         // Deviation (FSK/GFSK only — OOK ignores this)
         self.write_reg(regs::DEVIATN, config.deviation_register()).await?;
-
-        // Packet format
-        let (pktlen, pktctrl0) = Self::packet_registers(config);
-        self.write_reg(regs::PKTLEN, pktlen).await?;
-        self.write_reg(regs::PKTCTRL0, pktctrl0).await?;
-
-        // PKTCTRL1: append status bytes, no address check
-        let pktctrl1 = if config.append_status { 0x04 } else { 0x00 };
-        self.write_reg(regs::PKTCTRL1, pktctrl1).await?;
 
         // Channel
         self.write_reg(regs::CHANNR, config.channel).await?;
@@ -136,13 +177,6 @@ where
             }
         }
 
-        // GDO0: assert when sync word received, de-assert at end of packet
-        // This gives us a clean falling edge to wait on after TX/RX completes.
-        self.write_reg(regs::IOCFG0, regs::GDO_SYNC_WORD).await?;
-
-        // GDO2: assert when RX FIFO at or above threshold
-        self.write_reg(regs::IOCFG2, regs::GDO_RX_FIFO_THRESHOLD).await?;
-
         // Recommended register values from datasheet (Table 41)
         // These improve sensitivity and should always be applied.
         self.write_reg(regs::AGCCTRL2, 0x43).await?;
@@ -161,7 +195,6 @@ where
         // This keeps state simple — the driver always commands the next action.
         self.write_reg(regs::MCSM1, 0x00).await?;
 
-        self.config = Some(config.clone());
         Ok(())
     }
 
@@ -169,152 +202,46 @@ where
 
     /// Read the current received signal strength in dBm.
     ///
-    /// The chip must be in RX mode — call [`Cc1101::start_rx`] first.
+    /// The chip must be in RX mode.
     /// This is useful as the very first hardware test: put the chip in RX,
     /// point a 433 MHz transmitter at it, and watch the value change.
     ///
     /// Returns dBm as a signed 16-bit value (typically –110 to –10 dBm).
     pub async fn read_rssi(&mut self) -> Result<i16, Error<SPI::Error>> {
         let raw = self.read_status(regs::STATUS_RSSI).await?;
-        Ok(Self::rssi_dbm(raw))
+        Ok(rssi_raw_to_dbm(raw))
     }
 
-    /// Put the chip into RX mode.
-    pub async fn start_rx(&mut self) -> Result<(), Error<SPI::Error>> {
+    /// Strobe RX. Does not touch the front end. Only the operating modes call
+    /// this, and they enable the front end themselves.
+    async fn start_rx(&mut self) -> Result<(), Error<SPI::Error>> {
         self.strobe(regs::SRX).await
     }
 
-    /// Put the chip into IDLE mode.
-    pub async fn idle(&mut self) -> Result<(), Error<SPI::Error>> {
+    /// Strobe IDLE. Does not touch the front end. Only the operating modes call
+    /// this, and they turn the front end off themselves.
+    async fn idle(&mut self) -> Result<(), Error<SPI::Error>> {
         self.strobe(regs::SIDLE).await
     }
 
-    // ---- Transmit -----------------------------------------------------------
-
-    /// Transmit a packet asynchronously.
-    ///
-    /// Loads `data` into the TX FIFO, strobes TX, then waits for GDO0 to
-    /// assert (sync word sent) and de-assert (packet complete) before returning.
-    ///
-    /// Max payload: 61 bytes in variable-length mode, or whatever fixed length
-    /// was set in [`RadioConfig`].
-    pub async fn transmit(&mut self, data: &[u8]) -> Result<(), Error<SPI::Error>> {
-        let max_len = match self.config.as_ref().map(|c| c.packet_length) {
-            Some(PacketLength::Variable(n)) => n as usize,
-            Some(PacketLength::Fixed(n))    => n as usize,
-            None => PacketLength::MAX_VARIABLE as usize,
-        };
-
-        if data.len() > max_len {
-            return Err(Error::PayloadTooLong);
-        }
-
-        // Ensure we're in IDLE before touching the FIFO
-        self.strobe(regs::SIDLE).await?;
-        self.strobe(regs::SFTX).await?;
-
-        // Write length byte (variable mode) then payload
-        if matches!(
-            self.config.as_ref().map(|c| c.packet_length),
-            Some(PacketLength::Variable(_)) | None
-        ) {
-            self.write_reg(regs::TXFIFO, data.len() as u8).await?;
-        }
-        self.write_burst(regs::TXFIFO, data).await?;
-
-        // Strobe TX — chip will calibrate then transmit
-        self.strobe(regs::STX).await?;
-
-        // GDO0 is configured as SYNC_WORD: goes high when sync sent,
-        // goes low when packet complete. Wait for the falling edge.
-        self.gdo0.wait_for_high().await.map_err(|_| Error::UnexpectedState { state: 0 })?;
-        self.gdo0.wait_for_low().await.map_err(|_| Error::UnexpectedState { state: 0 })?;
-
-        Ok(())
-    }
-
-    // ---- Receive ------------------------------------------------------------
-
-    /// Wait for and receive a single packet asynchronously.
-    ///
-    /// Puts the chip into RX mode and waits for GDO0 to assert then de-assert
-    /// (indicating a complete packet in the FIFO), then reads the FIFO into
-    /// `buf`. Returns a [`ReceivedPacket`] with length, RSSI, and LQI.
-    ///
-    /// If the RX FIFO overflows, flushes it and returns [`Error::RxFifoOverflow`].
-    /// If CRC fails (and `crc_enable` is set), returns [`Error::CrcError`].
-    pub async fn receive(&mut self, buf: &mut [u8]) -> Result<ReceivedPacket, Error<SPI::Error>> {
-        self.strobe(regs::SRX).await?;
-
-        // Wait for a complete packet: GDO0 high (sync received), then low (end of packet)
-        self.gdo0.wait_for_high().await.map_err(|_| Error::UnexpectedState { state: 0 })?;
-        self.gdo0.wait_for_low().await.map_err(|_| Error::UnexpectedState { state: 0 })?;
-
-        // Check for FIFO overflow
-        let rxbytes = self.read_status(regs::STATUS_RXBYTES).await?;
-        if rxbytes & regs::RXFIFO_OVERFLOW != 0 {
-            self.strobe(regs::SFRX).await?;
-            self.strobe(regs::SIDLE).await?;
-            return Err(Error::RxFifoOverflow);
-        }
-
-        let available = (rxbytes & 0x7F) as usize;
-        if available == 0 {
-            return Err(Error::UnexpectedState { state: 0 });
-        }
-
-        // Read length byte in variable mode
-        let payload_len = {
-            let is_variable = matches!(
-                self.config.as_ref().map(|c| c.packet_length),
-                Some(PacketLength::Variable(_)) | None
-            );
-            if is_variable {
-                self.read_reg(regs::RXFIFO).await? as usize
-            } else {
-                // Fixed length: read from config
-                match self.config.as_ref().map(|c| c.packet_length) {
-                    Some(PacketLength::Fixed(n)) => n as usize,
-                    _ => available,
-                }
-            }
-        };
-
-        let read_len = payload_len.min(buf.len());
-        self.read_burst(regs::RXFIFO, &mut buf[..read_len]).await?;
-
-        // Read appended status bytes if configured (RSSI + LQI/CRC)
-        let append_status = self.config.as_ref().map(|c| c.append_status).unwrap_or(true);
-        let crc_enable    = self.config.as_ref().map(|c| c.crc_enable).unwrap_or(true);
-
-        let (rssi_dbm, lqi, crc_ok) = if append_status {
-            let rssi_raw = self.read_reg(regs::RXFIFO).await?;
-            let status   = self.read_reg(regs::RXFIFO).await?;
-            let crc_ok   = (status & 0x80) != 0;
-            let lqi      = status & 0x7F;
-            (Self::rssi_dbm(rssi_raw), lqi, crc_ok)
-        } else {
-            (0i16, 0u8, true)
-        };
-
-        if crc_enable && !crc_ok {
-            return Err(Error::CrcError);
-        }
-
-        Ok(ReceivedPacket { len: read_len, rssi_dbm, lqi, crc_ok })
+    /// Strobe TX. The chip calibrates first, then transmits from the FIFO or
+    /// from GDO0, depending on the mode. Does not touch the front end. Only the
+    /// operating modes call this, and they enable the front end themselves.
+    async fn start_tx(&mut self) -> Result<(), Error<SPI::Error>> {
+        self.strobe(regs::STX).await
     }
 
     // ---- SPI primitives (private) -------------------------------------------
 
     /// Reset the CC1101 to power-on defaults via the SRES strobe.
     async fn reset(&mut self) -> Result<(), Error<SPI::Error>> {
-        // The CC1101 requires CSn to pulse high briefly before SRES on power-up.
-        // SpiDevice manages CS, so we issue a dummy transaction then SRES.
+        // Each SPI transaction pulses CSn, which covers the datasheet's power-up
+        // sequence before SRES.
         self.strobe(regs::SRES).await
     }
 
     /// Write a single configuration register.
-    pub(crate) async fn write_reg(&mut self, addr: u8, value: u8) -> Result<(), Error<SPI::Error>> {
+    async fn write_reg(&mut self, addr: u8, value: u8) -> Result<(), Error<SPI::Error>> {
         // Header byte: write (bit 7 = 0), single (bit 6 = 0), address [5:0]
         self.spi
             .transaction(&mut [
@@ -335,6 +262,12 @@ where
             .await
             .map_err(Error::Spi)?;
         Ok(buf[0])
+    }
+
+    /// Update a configuration register.
+    async fn update_reg(&mut self, addr: u8, mask: u8, value: u8) -> Result<(), Error<SPI::Error>> {
+        let current = self.read_reg(addr).await?;
+        self.write_reg(addr, (current & !mask) | (value & mask)).await
     }
 
     /// Read a status register (burst bit set, read bit set).
@@ -405,29 +338,24 @@ where
             .map_err(Error::Spi)
     }
 
-    // ---- RSSI conversion ----------------------------------------------------
+}
 
-    /// Convert raw RSSI byte to dBm per CC1101 datasheet section 17.3.
-    fn rssi_dbm(raw: u8) -> i16 {
-        rssi_raw_to_dbm(raw)
+// The front-end helpers need only the `ExternalFrontEnd` bound, so the `Drop` impls
+// in the mode modules can call `front_end_off` without an `SpiDevice` bound.
+impl<SPI, FE: ExternalFrontEnd> Cc1101<SPI, FE> {
+    /// Enable the front end's transmit path.
+    async fn front_end_tx_on(&mut self) {
+        self.external_front_end.tx_on().await;
     }
 
-    // ---- Packet register helpers --------------------------------------------
+    /// Enable the front end's receive path.
+    async fn front_end_rx_on(&mut self) {
+        self.external_front_end.rx_on().await;
+    }
 
-    fn packet_registers(config: &RadioConfig) -> (u8, u8) {
-        // PKTLEN: the length byte
-        // PKTCTRL0 bits: [6:5] = packet format, [2] = CRC enable, [1:0] = length config
-        let (pktlen, len_config) = match config.packet_length {
-            PacketLength::Fixed(n)    => (n, 0b00u8), // fixed length
-            PacketLength::Variable(n) => (n, 0b01u8), // variable length
-        };
-
-        let crc_bit = if config.crc_enable { 0b0100 } else { 0b0000 };
-        // Normal packet format (no serial or random TX): bits [6:5] = 00
-        // Data whitening off: bit 6 = 0
-        let pktctrl0 = crc_bit | len_config;
-
-        (pktlen, pktctrl0)
+    /// Turn the front end's PA and LNA off.
+    fn front_end_off(&mut self) {
+        self.external_front_end.all_off();
     }
 }
 
