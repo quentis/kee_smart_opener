@@ -9,95 +9,16 @@ use embedded_hal_async::spi::{Operation, SpiDevice};
 
 use crate::config::{self, Modulation, RadioConfig, SyncMode};
 use crate::error::{Error, FrontEndError};
+use crate::front_end::ExternalFrontEnd;
 use crate::regs;
 
 // ---- Driver struct ----------------------------------------------------------
 
-/// Control of the external RF front end (power amplifier and LNA) between the
-/// CC1101 and the antenna.
-///
-/// The CC1101 does not drive these signals itself. The driver calls these
-/// methods at the matching state transitions, so the front end is enabled before
-/// the chip transmits or receives, and disabled only after the chip is back in IDLE.
-///
-/// Implementations are board-specific. Boards without an external PA can use
-/// [`NoExternalFrontEnd`].
-///
-/// # Call order
-///
-/// - Transmit: [`tx_on`](ExternalFrontEnd::tx_on), then the driver strobes TX, sends the
-///   data, returns to IDLE, then calls [`all_off`](ExternalFrontEnd::all_off).
-/// - Receive: [`rx_on`](ExternalFrontEnd::rx_on), then the driver strobes RX. The driver
-///   calls [`all_off`](ExternalFrontEnd::all_off) after returning to IDLE.
-///
-/// # Contract
-///
-/// - `tx_on` and `rx_on` return `Ok` only when the path is ready to use. Include
-///   any settle time the module needs, because the driver starts the radio as
-///   soon as the future completes. If the path cannot be enabled, return
-///   [`FrontEndError::Fault`]. The driver then turns the front end off and does
-///   not start the chip.
-/// - `tx_on` and `rx_on` leave the other path disabled. The implementation
-///   handles the switch between paths itself.
-/// - `all_off` must be safe to call in any state, more than once, and while
-///   handling an error. It must leave the PA and LNA disabled. It returns no
-///   error, because it runs from `Drop` and on error paths where a failure
-///   cannot be acted on. It should try to disable both paths and must not panic.
-#[allow(async_fn_in_trait)]
-pub trait ExternalFrontEnd {
-    /// Enable the transmit path of the front end.
-    ///
-    /// Returns `Ok` once the PA is ready for the chip to transmit, including any
-    /// settle time the module requires. Returns [`FrontEndError`] if it cannot.
-    async fn tx_on(&mut self) -> Result<(), FrontEndError>;
-
-    /// Enable the receive path of the front end.
-    ///
-    /// Returns `Ok` once the LNA is ready for the chip to receive, including any
-    /// settle time the module requires. Returns [`FrontEndError`] if it cannot.
-    async fn rx_on(&mut self) -> Result<(), FrontEndError>;
-
-    /// Disable the PA and LNA.
-    ///
-    /// Called after the chip has returned to IDLE, and when the mode holding the driver is dropped.
-    /// Must be safe to call in any state and more than once.
-    ///
-    /// Synchronous, so that `Drop` can call it.
-    fn all_off(&mut self);
-}
-
-/// An [`ExternalFrontEnd`] for boards without an external PA or LNA.
-///
-/// The enable methods return `Ok` without doing anything, and `all_off` does
-/// nothing, so the driver behaves as if no front end is present. The calls
-/// compile to nothing, so there's no runtime cost.
-///
-/// Use it for boards with no external PA, and in tests where the front end
-/// isn't part of what's being checked. Don't use it on a board that has a PA:
-/// the PA stays off, so transmission produces no output and no error.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoExternalFrontEnd;
-
-impl ExternalFrontEnd for NoExternalFrontEnd {
-    /// Returns `Ok` without doing anything.
-    async fn tx_on(&mut self) -> Result<(), FrontEndError> {
-        Ok(())
-    }
-
-    /// Returns `Ok` without doing anything.
-    async fn rx_on(&mut self) -> Result<(), FrontEndError> {
-        Ok(())
-    }
-
-    /// Does nothing.
-    fn all_off(&mut self) {}
-}
-
 /// The shared CC1101 driver core.
 ///
 /// `SPI` must implement [`SpiDevice`]; it manages chip select itself. `FE` is
-/// the board's [`ExternalFrontEnd`], or [`NoExternalFrontEnd`] when the board has
-/// no external PA or LNA.
+/// the board's [`ExternalFrontEnd`], or [`NoExternalFrontEnd`](crate::front_end::NoExternalFrontEnd)
+/// when the board has no external PA or LNA.
 ///
 /// The core holds only what every mode needs. Call [`Cc1101::new`] to reset the
 /// chip and check its identity, then convert it into an operating mode with
