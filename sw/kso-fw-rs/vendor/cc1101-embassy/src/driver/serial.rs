@@ -92,8 +92,10 @@ where
     /// If the future is dropped before it completes, the PA may stay on. Call
     /// [`Cc1101AsyncSerialMode::idle`] to recover.
     pub async fn start_tx(&mut self) -> Result<(), Error<SPI::Error>> {
-        self.radio.front_end_tx_on().await;
-        let result = self.radio.start_tx().await;
+        let result = match self.radio.front_end_tx_on().await {
+            Ok(()) => self.radio.start_tx().await,
+            Err(fault) => Err(Error::FrontEnd(fault)),
+        };
         if result.is_err() {
             self.radio.front_end_off();
         }
@@ -107,8 +109,10 @@ where
     /// If the future is dropped before it completes, the LNA may stay on. Call
     /// [`Cc1101AsyncSerialMode::idle`] to recover.
     pub async fn start_rx(&mut self) -> Result<(), Error<SPI::Error>> {
-        self.radio.front_end_rx_on().await;
-        let result = self.radio.start_rx().await;
+        let result = match self.radio.front_end_rx_on().await {
+            Ok(()) => self.radio.start_rx().await,
+            Err(fault) => Err(Error::FrontEnd(fault)),
+        };
         if result.is_err() {
             self.radio.front_end_off();
         }

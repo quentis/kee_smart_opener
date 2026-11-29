@@ -171,8 +171,10 @@ where
     /// If the future is dropped before it completes, the PA may stay on. Call
     /// [`Cc1101PacketMode::idle`] to recover.
     pub async fn start_tx(&mut self) -> Result<(), Error<SPI::Error>> {
-        self.radio.front_end_tx_on().await;
-        let result = self.radio.start_tx().await;
+        let result = match self.radio.front_end_tx_on().await {
+            Ok(()) => self.radio.start_tx().await,
+            Err(fault) => Err(Error::FrontEnd(fault)),
+        };
         if result.is_err() {
             self.radio.front_end_off();
         }
@@ -184,8 +186,10 @@ where
     /// If the future is dropped before it completes, the LNA may stay on. Call
     /// [`Cc1101PacketMode::idle`] to recover.
     pub async fn start_rx(&mut self) -> Result<(), Error<SPI::Error>> {
-        self.radio.front_end_rx_on().await;
-        let result = self.radio.start_rx().await;
+        let result = match self.radio.front_end_rx_on().await {
+            Ok(()) => self.radio.start_rx().await,
+            Err(fault) => Err(Error::FrontEnd(fault)),
+        };
         if result.is_err() {
             self.radio.front_end_off();
         }
@@ -229,7 +233,10 @@ where
             return Err(Error::PayloadTooLong);
         }
 
-        self.radio.front_end_tx_on().await;
+        if let Err(fault) = self.radio.front_end_tx_on().await {
+            self.radio.front_end_off();
+            return Err(Error::FrontEnd(fault));
+        }
         let sent = self.send_packet(data).await;
         // The chip returns to IDLE by itself after TX; this also covers the error paths
         let idle = self.radio.idle().await;
@@ -283,7 +290,10 @@ where
     /// may still be receiving. Call [`Cc1101PacketMode::idle`] to recover. See the
     /// crate documentation on cancellation.
     pub async fn receive(&mut self, buf: &mut [u8]) -> Result<ReceivedPacket, Error<SPI::Error>> {
-        self.radio.front_end_rx_on().await;
+        if let Err(fault) = self.radio.front_end_rx_on().await {
+            self.radio.front_end_off();
+            return Err(Error::FrontEnd(fault));
+        }
         let received = self.receive_packet(buf).await;
         // Back to IDLE on every path, then turn the LNA off
         let idle = self.radio.idle().await;

@@ -36,10 +36,24 @@ pub enum Error<SpiError> {
         /// Raw MARCSTATE register value at the time of the error
         state: u8,
     },
+
+    /// The external front end (PA or LNA) could not be switched.
+    FrontEnd(FrontEndError),
 }
 
 impl<E> From<E> for Error<E> {
     fn from(e: E) -> Self {
         Error::Spi(e)
     }
+}
+
+/// A fault reported by an [`ExternalFrontEnd`](crate::ExternalFrontEnd).
+///
+/// Kept non-generic, so that [`Error`] does not need a type parameter for the
+/// front end. An implementation maps its own error to one of these variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum FrontEndError {
+    /// The front end could not enable or disable a path.
+    Fault,
 }

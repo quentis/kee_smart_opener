@@ -89,9 +89,11 @@ pub mod error;
 pub(crate) mod regs;
 
 mod driver;
+mod front_end;
 
 pub use config::{Modulation, PacketConfig, PacketLength, RadioConfig, SyncMode, TxPower};
 pub use driver::{Cc1101, ExternalFrontEnd, NoExternalFrontEnd};
 pub use driver::serial::Cc1101AsyncSerialMode;
 pub use driver::packet::{Cc1101PacketMode, ReceivedPacket};
-pub use error::Error;
+pub use error::{Error, FrontEndError};
+pub use front_end::TxRxPinFrontEnd;

@@ -8,7 +8,7 @@ pub mod serial;
 use embedded_hal_async::spi::{Operation, SpiDevice};
 
 use crate::config::{self, Modulation, RadioConfig, SyncMode};
-use crate::error::Error;
+use crate::error::{Error, FrontEndError};
 use crate::regs;
 
 // ---- Driver struct ----------------------------------------------------------
@@ -32,26 +32,30 @@ use crate::regs;
 ///
 /// # Contract
 ///
-/// - `tx_on` and `rx_on` must return only when the path is ready to use. Include
+/// - `tx_on` and `rx_on` return `Ok` only when the path is ready to use. Include
 ///   any settle time the module needs, because the driver starts the radio as
-///   soon as the future completes.
+///   soon as the future completes. If the path cannot be enabled, return
+///   [`FrontEndError::Fault`]. The driver then turns the front end off and does
+///   not start the chip.
+/// - `tx_on` and `rx_on` leave the other path disabled. The implementation
+///   handles the switch between paths itself.
 /// - `all_off` must be safe to call in any state, more than once, and while
-///   handling an error. It must leave the PA and LNA disabled.
-/// - The methods return no error. They assume the GPIO writes succeed. If an
-///   implementation can fail, handle the failure inside it.
+///   handling an error. It must leave the PA and LNA disabled. It returns no
+///   error, because it runs from `Drop` and on error paths where a failure
+///   cannot be acted on. It should try to disable both paths and must not panic.
 #[allow(async_fn_in_trait)]
 pub trait ExternalFrontEnd {
     /// Enable the transmit path of the front end.
     ///
-    /// Returns once the PA is ready for the chip to transmit, including any
-    /// settle time the module requires.
-    async fn tx_on(&mut self);
+    /// Returns `Ok` once the PA is ready for the chip to transmit, including any
+    /// settle time the module requires. Returns [`FrontEndError`] if it cannot.
+    async fn tx_on(&mut self) -> Result<(), FrontEndError>;
 
     /// Enable the receive path of the front end.
     ///
-    /// Returns once the LNA is ready for the chip to receive, including any
-    /// settle time the module requires.
-    async fn rx_on(&mut self);
+    /// Returns `Ok` once the LNA is ready for the chip to receive, including any
+    /// settle time the module requires. Returns [`FrontEndError`] if it cannot.
+    async fn rx_on(&mut self) -> Result<(), FrontEndError>;
 
     /// Disable the PA and LNA.
     ///
@@ -64,8 +68,9 @@ pub trait ExternalFrontEnd {
 
 /// An [`ExternalFrontEnd`] for boards without an external PA or LNA.
 ///
-/// All three methods do nothing, so the driver behaves as if no front end is
-/// present. The calls compile to nothing, so there's no runtime cost.
+/// The enable methods return `Ok` without doing anything, and `all_off` does
+/// nothing, so the driver behaves as if no front end is present. The calls
+/// compile to nothing, so there's no runtime cost.
 ///
 /// Use it for boards with no external PA, and in tests where the front end
 /// isn't part of what's being checked. Don't use it on a board that has a PA:
@@ -74,11 +79,15 @@ pub trait ExternalFrontEnd {
 pub struct NoExternalFrontEnd;
 
 impl ExternalFrontEnd for NoExternalFrontEnd {
-    /// Does nothing.
-    async fn tx_on(&mut self) {}
+    /// Returns `Ok` without doing anything.
+    async fn tx_on(&mut self) -> Result<(), FrontEndError> {
+        Ok(())
+    }
 
-    /// Does nothing.
-    async fn rx_on(&mut self) {}
+    /// Returns `Ok` without doing anything.
+    async fn rx_on(&mut self) -> Result<(), FrontEndError> {
+        Ok(())
+    }
 
     /// Does nothing.
     fn all_off(&mut self) {}
@@ -344,13 +353,13 @@ where
 // in the mode modules can call `front_end_off` without an `SpiDevice` bound.
 impl<SPI, FE: ExternalFrontEnd> Cc1101<SPI, FE> {
     /// Enable the front end's transmit path.
-    async fn front_end_tx_on(&mut self) {
-        self.external_front_end.tx_on().await;
+    async fn front_end_tx_on(&mut self) -> Result<(), FrontEndError> {
+        self.external_front_end.tx_on().await
     }
 
     /// Enable the front end's receive path.
-    async fn front_end_rx_on(&mut self) {
-        self.external_front_end.rx_on().await;
+    async fn front_end_rx_on(&mut self) -> Result<(), FrontEndError> {
+        self.external_front_end.rx_on().await
     }
 
     /// Turn the front end's PA and LNA off.
