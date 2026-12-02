@@ -48,10 +48,23 @@
 
 .program hcs300_tx
 .side_set 1 opt
-.clock_div 30000        ; TE = 400 us (2.5 kHz), 2 clk/TE -> f_pio = 5 kHz
-.fifo tx                ; Join RX/TX FIFOs into a single 8-word TX FIFO
-.out 1 right auto 32    ; 1 OUT pin (mov pins), shift OSR right (LSB first), autopull every 32 bits
-.mov_status txfifo < 2  ; STATUS = 0xFFFFFFFF if TX FIFO < 2 words (rest of the packet), else 0
+
+; The settings directives of the C++ pioasm (.clock_div, .fifo, .out, .mov_status) are rejected by the Rust
+; assembler (pio-parser), so the settings they gave are stated as .lang_opt sim lines, which both assemblers
+; ignore. The simulation tests read them; the firmware must set the same values in Rust (clock divider, FIFO
+; join, OUT shift and autopull, and the status source).
+;
+; clock_div = 30000: TE = 400 us (2.5 kHz), 2 clk/TE -> f_pio = 5 kHz
+; out: 1 OUT pin (mov pins), shift OSR right (LSB first), autopull every 32 bits
+; mov status: STATUS = 0xFFFFFFFF if TX FIFO < 2 words (rest of the packet), else 0
+; .fifo tx (join RX/TX FIFOs into a single 8-word TX FIFO) has no simulation option, the simulated FIFO has no depth
+.lang_opt sim clock_div = 30000
+.lang_opt sim out_count = 1
+.lang_opt sim shift_osr_right = true
+.lang_opt sim auto_pull = true
+.lang_opt sim pull_threshold = 32
+.lang_opt sim status_sel = 0
+.lang_opt sim status_n = 2
 
     ; --- One-Time Startup: Precompute 65 (0b1000001) in ISR ---
     set x, 1            ; X = 1 (0b000001)
