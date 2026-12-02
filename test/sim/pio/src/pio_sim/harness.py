@@ -10,7 +10,7 @@ Program specific stimulus and decoding belong to the tests, see hcs300_capture.p
 
 import bisect
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Mapping, Sequence
 
 import pioemu
@@ -40,12 +40,22 @@ class PinChange:
 
 
 @dataclass(frozen=True)
+class IrqRise:
+    cycle: int
+    """PIO cycle on which the instruction that set the flag ran"""
+    flag: int
+    """PIO IRQ flag that went from clear to set, 0..7"""
+
+
+@dataclass(frozen=True)
 class Trace:
     pushes: list[Push]
     pin_changes: list[PinChange]
     cycles: int
     """Length of the run in PIO cycles"""
     final: State
+    irqs: list[IrqRise] = field(default_factory=list)
+    """Every IRQ flag that was set, in order. A flag that is already set does not rise again."""
 
     def output_segments(self, pin: int, end: int | None = None) -> list[Segment]:
         """Level of an output pin over time as (level, cycles) segments. The pin is low at cycle 0 and the
@@ -89,6 +99,7 @@ def run(
 
     pushes: list[Push] = []
     pin_changes: list[PinChange] = []
+    irqs: list[IrqRise] = []
     state = State(transmit_fifo=deque(tx_words))
     while state.clock < total:
         generator = pioemu.emulate(
@@ -104,13 +115,16 @@ def run(
                 pushes.append(Push(before.clock, after.receive_fifo[-1]))
             if (after.pin_values, after.pin_directions) != (before.pin_values, before.pin_directions):
                 pin_changes.append(PinChange(before.clock, after.pin_values, after.pin_directions))
+            for flag in range(8):
+                if (after.irq_flags >> flag) & 1 and not (before.irq_flags >> flag) & 1:
+                    irqs.append(IrqRise(before.clock, flag))
             last = after
         if last is None:
             break
         state = replace(last, receive_fifo=deque()) if drain_rx else last
         if not drain_rx:
             break
-    return Trace(pushes=pushes, pin_changes=pin_changes, cycles=total, final=state)
+    return Trace(pushes=pushes, pin_changes=pin_changes, cycles=total, final=state, irqs=irqs)
 
 
 class _Waveform:

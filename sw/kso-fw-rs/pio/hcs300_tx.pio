@@ -98,7 +98,8 @@ pwm:
     ; --- 4. Flush Unused Bits & Guard Time (~39 TE Low) ---
 pwm_end:
     out y, 30                   ; Cycle 1: Discard remaining 30 padding bits from Word 3 (empties OSR)
-    set x, 8 [4]                ; Cycles 2..6 (5 cycles): Set guard loop counter to 8 (9 iterations)
+    set x, 8 [3]                ; Cycles 2..5 (4 cycles): Set guard loop counter to 8 (9 iterations)
 guard:
-    jmp x-- guard [7]           ; Cycles 7..78 (9 * 8 = 72 cycles): Total 78 cycles (39 TE) Low
+    jmp x-- guard [7]           ; Cycles 6..77 (9 * 8 = 72 cycles)
+irq set 0                       ; Cycle 78: set IRQ 0, the host may queue the next code word. Cycles 1..78 = 39 TE Low
 .wrap

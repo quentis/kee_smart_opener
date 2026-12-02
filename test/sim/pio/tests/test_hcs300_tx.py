@@ -204,3 +204,12 @@ def test_the_settings_of_the_file(hcs300_tx):
     assert (options["auto_pull"], options["pull_threshold"], options["shift_osr_right"]) == (True, 32, True)
     assert (options["side_set_count"], options["side_set_opt"]) == (1, True)
     assert hcs300_tx.sm.config.pio_hz == 5_000  # 150 MHz / 30000
+
+
+def test_irq0_is_set_on_the_last_cycle_of_the_frame(hcs300_tx):
+    """`irq set 0` runs after the guard time, so the host can queue the next code word once the frame is out.
+    IRQ 0 rises once, on the last cycle of the 39 TE guard, which is the cycle before the next frame's setup"""
+    trace = hcs300_tx.transmit([CODEWORDS["typical"]], cycles=MAX_START_LATENCY_CYCLES + FRAME_CYCLES)
+
+    start = frame_starts(hcs300_tx.waveform(trace))[0]
+    assert [(irq.flag, irq.cycle) for irq in trace.irqs] == [(0, start + FRAME_CYCLES - 1)]
