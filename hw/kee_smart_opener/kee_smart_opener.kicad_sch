@@ -5809,7 +5809,7 @@
 		(uuid "43f898a9-8f9d-499c-8b8b-ee7ab361c63a")
 	)
 	(label "HCS300_S1"
-		(at 77.47 92.71 0)
+		(at 77.47 95.25 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -5959,7 +5959,7 @@
 		(uuid "7e2c46b7-69f9-4b7d-bb7f-e08958752923")
 	)
 	(label "HCS300_S3"
-		(at 77.47 97.79 0)
+		(at 77.47 90.17 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -6069,7 +6069,7 @@
 		(uuid "c0a6fd69-776f-4fc6-8b0d-9bc260893722")
 	)
 	(label "HCS300_S2"
-		(at 77.47 95.25 0)
+		(at 77.47 92.71 0)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -6119,7 +6119,7 @@
 		(uuid "d0960e3a-2fb1-4ba0-88a2-ef8ec9126a38")
 	)
 	(label "HCS300_S0"
-		(at 77.47 90.17 0)
+		(at 77.47 97.79 0)
 		(effects
 			(font
 				(size 1.27 1.27)
