@@ -8068,6 +8068,83 @@
 	)
 	(symbol
 		(lib_id "power:+3V3")
+		(at 40.64 109.22 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "5b891f34-2335-4d08-b845-e8a6b049be4a")
+		(property "Reference" "#PWR029"
+			(at 40.64 113.03 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "+3V3"
+			(at 40.386 105.41 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 40.64 109.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 40.64 109.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"+3V3\""
+			(at 40.64 109.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "c059d02e-b271-45b6-ad85-cea6898e4abe")
+		)
+		(instances
+			(project "kee_smart_opener"
+				(path "/e6536b4d-4468-495e-b956-2bd8a19d52d3"
+					(reference "#PWR029")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:+3V3")
 		(at 238.76 130.81 0)
 		(unit 1)
 		(body_style 1)
@@ -9267,8 +9344,8 @@
 		)
 	)
 	(symbol
-		(lib_id "power:VBUS")
-		(at 40.64 109.22 0)
+		(lib_id "power:+3V3")
+		(at 24.13 109.22 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -9276,9 +9353,9 @@
 		(on_board yes)
 		(in_pos_files yes)
 		(dnp no)
-		(uuid "9b9edf49-1007-48c6-aa7b-bf4ec07f5967")
-		(property "Reference" "#PWR015"
-			(at 40.64 113.03 0)
+		(uuid "9a67c24d-a0b5-4cd8-8c5b-224ec769acc4")
+		(property "Reference" "#PWR030"
+			(at 24.13 113.03 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9288,8 +9365,8 @@
 				)
 			)
 		)
-		(property "Value" "VSYS"
-			(at 40.64 105.41 0)
+		(property "Value" "+3V3"
+			(at 23.876 105.41 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -9299,7 +9376,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 40.64 109.22 0)
+			(at 24.13 109.22 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9310,7 +9387,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 40.64 109.22 0)
+			(at 24.13 109.22 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9320,8 +9397,8 @@
 				)
 			)
 		)
-		(property "Description" "Power symbol creates a global label with name \"VBUS\""
-			(at 40.64 109.22 0)
+		(property "Description" "Power symbol creates a global label with name \"+3V3\""
+			(at 24.13 109.22 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9332,12 +9409,12 @@
 			)
 		)
 		(pin "1"
-			(uuid "64566f8a-b98c-4099-b919-56dbd3b30ce9")
+			(uuid "3c4111cb-787b-4f3f-9260-fb56af8e7ac5")
 		)
 		(instances
 			(project "kee_smart_opener"
 				(path "/e6536b4d-4468-495e-b956-2bd8a19d52d3"
-					(reference "#PWR015")
+					(reference "#PWR030")
 					(unit 1)
 				)
 			)
@@ -9734,83 +9811,6 @@
 			(project "kee_smart_opener"
 				(path "/e6536b4d-4468-495e-b956-2bd8a19d52d3"
 					(reference "TP3")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:VBUS")
-		(at 24.13 109.22 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "a7048bf3-6722-4b8c-a903-ffeb6bce1334")
-		(property "Reference" "#PWR014"
-			(at 24.13 113.03 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "VSYS"
-			(at 24.13 105.41 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 24.13 109.22 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 24.13 109.22 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Power symbol creates a global label with name \"VBUS\""
-			(at 24.13 109.22 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "1adde6a8-2c2b-4ff6-bcdf-c11a5fd6674e")
-		)
-		(instances
-			(project "kee_smart_opener"
-				(path "/e6536b4d-4468-495e-b956-2bd8a19d52d3"
-					(reference "#PWR014")
 					(unit 1)
 				)
 			)
